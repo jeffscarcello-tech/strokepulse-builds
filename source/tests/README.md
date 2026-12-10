@@ -17,4 +17,5 @@
 - `browser/map_position.py` — session detail: map sits just above Export (after the Cox section) and is still drawn; 390 and 1280 px. v3.20
 - `browser/chart_unpin.py` — Cox session: chart pinned while reading calls, scrolls away at the map; 390 and 1280 px. v3.21
 - `browser/erg_import.py` + `browser/c2mock.mjs` — Concept2 connect and import against a stand-in Concept2 server (run the mock on port 9911 and the local site with C2_BASE=http://127.0.0.1:9911); 390 and 1280 px. v3.22
+- `browser/cox_feedback.py` — Cox mic anti-feedback with Chromium's fake mic fed WAV files (whine caught, voice passes, silence stays closed); 390 and 1280 px. v3.23
 - `browser/train_seed.py` — shared sample sessions used by the browser tests.

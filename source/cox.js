@@ -150,19 +150,64 @@ async function micOn(){
   audioUnlock();
   try{
     if(navigator.audioSession) try{ navigator.audioSession.type = 'play-and-record'; }catch(e){}
-    M.stream = await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:false, noiseSuppression:true, autoGainControl:true } });
+    // auto gain off: it turns the mic up in quiet moments, which is what makes speakers howl
+    M.stream = await navigator.mediaDevices.getUserMedia({ audio:{ echoCancellation:false, noiseSuppression:true, autoGainControl:false } });
   }catch(e){ toast('Microphone blocked — allow it in iPhone Settings › Safari › Microphone'); return false; }
   if(!AC) audioUnlock();
   const src = AC.createMediaStreamSource(M.stream);
+  // voice path: speech band only → anti-howl notches → compressor → gate (open only while talking) → volume → speakers
+  const hp = AC.createBiquadFilter(); hp.type = 'highpass'; hp.frequency.value = 120;
+  const lp = AC.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 3800;
+  M.notch = [0, 1, 2, 3].map(() => { const f = AC.createBiquadFilter(); f.type = 'peaking'; f.frequency.value = 1000; f.Q.value = 18; f.gain.value = 0; return f; }); M.notchI = 0;
   const comp = AC.createDynamicsCompressor(); comp.threshold.value = -24; comp.ratio.value = 4;
-  M.gain = AC.createGain(); src.connect(comp); comp.connect(M.gain); M.gain.connect(AC.destination);
+  M.gate = AC.createGain(); M.gate.gain.value = 0; M.gain = AC.createGain();
+  let node = src; for(const n of [hp, lp, ...M.notch, comp, M.gate, M.gain]){ node.connect(n); node = n; } node.connect(AC.destination);
+  M.an = AC.createAnalyser(); M.an.fftSize = 2048; M.an.smoothingTimeConstant = 0; src.connect(M.an);
+  M.cut = 1; M.howl = { bin:-1, n:0, until:0, told:-1e9, from:performance.now() + 600, cutAt:-1e9 }; M.open = false; M.lastLoud = 0;
+  clearInterval(M.guardT); M.guardT = setInterval(guard, 30);
+  const lab = (M.stream.getAudioTracks()[0] || {}).label || '';
+  M.builtIn = /iphone|built-?in|internal/i.test(lab) && !/headset|airpods|bluetooth|usb|lightning|wired|external/i.test(lab);
   M.sink = AC.createGain(); M.sink.gain.value = 0; M.sink.connect(AC.destination);
   M.proc = AC.createScriptProcessor(4096, 1, 1); src.connect(M.proc); M.proc.connect(M.sink);
   M.proc.onaudioprocess = e => liveAudio(e.inputBuffer.getChannelData(0));
   setPass(); renderBar(); return true;
 }
-function micOff(){ if(M.recording) return; if(M.stream){ M.stream.getTracks().forEach(t => t.stop()); M.stream = null; } try{ M.proc && M.proc.disconnect(); M.gain && M.gain.disconnect(); }catch(e){} M.proc = M.gain = null; renderBar(); }
-function setPass(){ if(M.gain) M.gain.gain.value = (CS.pass === '1' && !M.muted) ? +CS.vol : 0; }
+function micOff(){ if(M.recording) return; clearInterval(M.guardT); if(M.stream){ M.stream.getTracks().forEach(t => t.stop()); M.stream = null; } try{ M.proc && M.proc.disconnect(); M.gain && M.gain.disconnect(); }catch(e){} M.proc = M.gain = null; renderBar(); }
+function setPass(){ if(M.gain) M.gain.gain.value = (CS.pass === '1' && !M.muted) ? +CS.vol * (M.cut || 1) : 0; }
+/* ---- anti-feedback guard, every 30 ms ----
+   Gate: the speakers only carry the mic while someone is talking, so the speaker→mic loop is broken between calls.
+   Howl: a single sharp tone that holds well above everything else is feedback, not a voice: cut the speakers for a moment,
+   put a narrow notch on that pitch and take the volume down a step. */
+const GATE_OPEN = -46, GATE_CLOSE = -54, GATE_HOLD = 350;
+function howlPeak(db, sr, size){
+  const lo = Math.floor(300 / (sr / size)), hi = Math.min(db.length - 2, Math.ceil(5000 / (sr / size)));
+  let pk = lo; for(let i = lo; i <= hi; i++) if(db[i] > db[pk]) pk = i;
+  const band = Array.from(db.slice(lo, hi + 1)).sort((a, b) => a - b), med = band[band.length >> 1];
+  // a howl is loud, narrow (neighbours two bins out are far lower) and far above the typical level
+  const narrow = db[pk] - Math.max(db[pk - 3] || -200, db[pk + 3] || -200);
+  return { bin:pk, level:db[pk], over:db[pk] - med, narrow };
+}
+function guard(){
+  if(!M.an || !AC) return;
+  const now = performance.now(), t = AC.currentTime;
+  const td = new Float32Array(M.an.fftSize); M.an.getFloatTimeDomainData(td);
+  let sum = 0; for(const v of td) sum += v * v; const lvl = 10 * Math.log10(sum / td.length + 1e-12);
+  const fd = new Float32Array(M.an.frequencyBinCount); M.an.getFloatFrequencyData(fd);
+  const p = howlPeak(fd, AC.sampleRate, M.an.fftSize), H = M.howl;
+  const howling = p.level > -50 && p.over > 35 && p.narrow > 12;
+  if(howling && Math.abs(p.bin - H.bin) <= 1) H.n++; else { H.bin = howling ? p.bin : -1; H.n = howling ? 1 : 0; }
+  if(H.n >= 6 && now > H.from){   // held for about 0.2 s (ignored while the mic settles)
+    const f = p.bin * AC.sampleRate / M.an.fftSize, same = M.notch.find(n => n.gain.value < -1 && Math.abs(n.frequency.value - f) < f * 0.03);
+    if(!same){ const n = M.notch[M.notchI++ % M.notch.length]; n.frequency.setValueAtTime(f, t); n.gain.setValueAtTime(-24, t); }
+    if(now - H.cutAt > 5000){ H.cutAt = now; M.cut = Math.max(0.5, (M.cut || 1) * 0.85); setPass(); }
+    H.until = now + 1200; H.n = 0; M.howls = (M.howls || 0) + 1;
+    if(now - H.told > 20000){ H.told = now; toast(M.builtIn ? 'Feedback — speakers turned down. The phone’s own mic hears the speaker: use a headset mic or move the speaker away' : 'Feedback — speakers turned down. Move the speaker away from the mic'); }
+  }
+  if(lvl > GATE_OPEN) M.lastLoud = now;
+  const want = now < H.until ? false : (M.open ? (lvl > GATE_CLOSE || now - M.lastLoud < GATE_HOLD) : lvl > GATE_OPEN);
+  if(want !== M.open){ M.open = want; M.gate.gain.setTargetAtTime(want ? 1 : 0, t, want ? 0.008 : 0.06); }
+  if(now < H.until && M.gate.gain.value > 0.01) M.gate.gain.setTargetAtTime(0, t, 0.005);
+}
 function recStart(){
   M.mime = pickMime(); if(!M.mime || !M.stream){ return; }
   M.recId = 'r' + Date.now().toString(36); M.idx = 0; M.meta = []; M.recording = true; nextChunk();
@@ -281,7 +326,7 @@ function mountCox(){
   const pr = document.createElement('div'); pr.className = 'prompt'; pr.id = 'coxPrompt'; pr.onclick = () => pr.classList.remove('on'); document.body.appendChild(pr);
   const cm = document.createElement('div'); cm.className = 'coachmsg'; cm.id = 'coachMsg'; cm.onclick = () => cm.classList.remove('on'); document.body.appendChild(cm);
   $c('cbMic').onclick = async () => {
-    if(!M.stream){ M.muted = false; if(await micOn()) toast(CS.pass === '1' ? 'Mic on — your voice goes to the boat speakers' : 'Mic on (speakers off in Settings)'); return; }
+    if(!M.stream){ M.muted = false; if(await micOn()) toast(CS.pass === '1' ? (M.builtIn ? 'Mic on — using the phone’s own mic; keep the speaker away from it' : 'Mic on — your voice goes to the boat speakers') : 'Mic on (speakers off in Settings)'); return; }
     if(!M.recording){ M.muted = false; micOff(); toast('Mic off'); return; }   // no session: switch the mic right off
     M.muted = !M.muted; setPass(); renderBar();   // during a session the mic keeps recording; mute silences speakers and coach
     toast(M.muted ? 'Muted — speakers and coach can\u2019t hear you (still recording)' : 'Mic live again');
@@ -653,7 +698,7 @@ async function analyseSession(id){
   const chunks = (await r.json()).chunks || []; if(!chunks.some(c => (c.tx || []).length)) return null;
   return analyse(data, chunks);
 }
-window.COX = { analyseSession, sessionStart, sessionStop, sessionCancel, syncAudio, deleteLocal, detail, accel:ckAccel, stroke:ckStroke, checkVal,
+window.COX = { _mic:() => M, howlPeak, analyseSession, sessionStart, sessionStop, sessionCancel, syncAudio, deleteLocal, detail, accel:ckAccel, stroke:ckStroke, checkVal,
   checkStr:() => { const v = checkVal(); return v ? v.toFixed(1) : '–'; }, menu:renderMenuCards, settings:renderSettingsCard, on:() => !!CS.on,
   _test:{ categorize, analyse, buildCalls, parsePlan, ulawEnc, ulawDec, encodeFrame, CS, L, M, CH } };
 if(COACH_MODE){ coachMount(); return; }

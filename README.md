@@ -3,6 +3,7 @@
 StrokePulse is a GPS speed coach for iPhone (rowing and paddling), with Cox mode, training plans and crews. It is a single-page web app served by a Cloudflare Worker and updated automatically from this repo.
 
 ## Recent changes
+- Dec 9 2026, v3.23 (sp-20261209a): Cox mode anti-feedback (auto gain off, speech-band filter, talk gate, howl guard with notches) in cox.js `guard()`.
 - Nov 25 2026, v3.22 (sp-20261125v, loader l9): Concept2 erg import from the Concept2 Logbook (`erg.js`, `/api/c2/*`). Needs Concept2 API keys as Worker secrets C2_CLIENT_ID / C2_CLIENT_SECRET.
 - Nov 25 2026, v3.21 (sp-20261125u): the pinned Cox chart scrolls away once the map comes up (`.cxwrap` in cox.js).
 - Nov 25 2026, v3.20 (sp-20261125t): session detail shows the map near the bottom, just above Export.
