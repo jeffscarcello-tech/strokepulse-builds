@@ -1,6 +1,6 @@
 // StrokePulse site Worker (loader) — serves the app installed in D1 by strokepulse-updater,
 // plus cloud backup, Cox mode recordings/transcripts, private coach links, and the live coach relay.
-const LOADER = 'l9';
+const LOADER = 'l10';
 let appCache = null, appChecked = 0;
 async function ensure(db) {
   await db.prepare('CREATE TABLE IF NOT EXISTS appmeta (k TEXT PRIMARY KEY, v TEXT NOT NULL)').run();
@@ -248,7 +248,7 @@ async function crew(request, env, op, url) {
 }
 
 /* ---------- weekly report emails (Resend): the phone uploads a ready-made check-in snapshot, the server emails it Sunday 6 PM local ---------- */
-const SITE = 'https://strokepulsetest.jeffscarcello.workers.dev';
+let SITE = 'https://strokepulsetest.jeffscarcello.workers.dev';
 const FROM = 'StrokePulse <strokepulse@shotpulse.app>';
 const SEND_DOW = 0, SEND_HOUR = 18;   // Sunday, 6 PM in each rower's own time zone
 const EMAIL_RE = /^[^\s@<>"',;]{1,64}@[A-Za-z0-9.-]{1,190}\.[A-Za-z]{2,24}$/;
@@ -345,6 +345,7 @@ async function unsubscribe(request, env, url) {
 }
 /* hourly on Sundays/Mondays (UTC): email everyone whose own clock says Sunday 6 PM, once per week */
 async function weeklyReports(env) {
+  SITE = env.SITE_URL || SITE;
   const db = env.DB; await repTables(db); const now = new Date();
   const subs = (await db.prepare('SELECT * FROM report_subs').all()).results || [];
   const due = subs.filter(s => { const lp = localParts(s.tz, now); return lp.dow === SEND_DOW && lp.hour === SEND_HOUR && s.last_wk !== lp.date; });
@@ -561,6 +562,7 @@ async function adminInstall(request, env) {
 export default {
   async scheduled(event, env, ctx) { ctx.waitUntil(weeklyReports(env)); },
   async fetch(request, env, ctx) {
+    SITE = env.SITE_URL || SITE;
     const url = new URL(request.url), p = url.pathname;
     if (p.startsWith('/api/sync/')) return sync(request, env, p.slice(10), url);
     if (p.startsWith('/api/cox/')) return cox(request, env, ctx, p.slice(9), url);

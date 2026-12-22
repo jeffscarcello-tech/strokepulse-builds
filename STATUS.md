@@ -2,6 +2,12 @@
 
 GPS speed coach for iPhone (rowing and paddling), like the NK SpeedCoach GPS, plus Cox mode, training plans and crews.
 
+
+## Live site (added Dec 22 2026, Jeff's yes)
+https://strokepulse.shotpulse.app: Worker `strokepulse`, D1 `strokepulse` (778c6f0e-5303-4125-b68f-bbb746017b22), updater u2 installs test/ and live/.
+Loader l10 on test and live (report links use SITE_URL). Live has its own R2 bucket strokepulse-audio. Not yet set on live (Jeff only): GMAPS_KEY, RESEND_API_KEY, C2_CLIENT_ID, C2_CLIENT_SECRET.
+Changes go live only after Jeff's yes. Older lines below saying there is no live site are out of date.
+
 ## Installed (checked Nov 25 2026, 11:20 AM Eastern)
 | Site | Address | App build | Loader | How to check |
 |---|---|---|---|---|
